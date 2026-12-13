@@ -173,7 +173,8 @@ function render(){
   $('bPrev').disabled=!f||i===0;
   $('bSkip').disabled=!f||i>=files.length-1;
   const{s,e,u}=stats();
-  $('count').textContent=has?`Áudio ${i+1} de ${files.length} · ${s} com som · ${e} vazios · ${u} faltam`:'Nenhum áudio aberto';
+  const all=Object.values(marks),ts=all.filter(m=>m.status==='sound').length,te=all.length-ts;
+  $('count').textContent=has?`Áudio ${i+1} de ${files.length} · faltam ${u} · triados no total: ${all.length} (${ts} com som, ${te} vazios)`:(all.length?`Nenhum áudio a triar · triados no total: ${all.length} (${ts} com som, ${te} vazios)`:'Nenhum áudio aberto');
   $('done').style.width=has?((s+e)/files.length*100)+'%':'0';
   if(f){
     $('name').textContent=f.name;
@@ -244,7 +245,8 @@ function mark(status){
 function csvText(){
   const q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
   const lines=['file,status,marked_at'];
-  for(const f of files){const m=marks[f.name];lines.push([q(f.name),m?(m.status==='sound'?'has_sound':'empty'):'unreviewed',m?m.at:''].join(','))}
+  const ns=Object.keys(marks).sort((a,b)=>(marks[a].at||'').localeCompare(marks[b].at||'')||a.localeCompare(b));
+  for(const n of ns){const m=marks[n];lines.push([q(n),m.status==='sound'?'has_sound':'empty',m.at||''].join(','))}
   return lines.join('\n')+'\n';
 }
 const csvName=()=>`triagem_${new Date().toLocaleDateString('sv-SE')}.csv`;
@@ -356,7 +358,9 @@ async function fromDb(keepName){
   if(!db)return;
   const names=(await req(st('readonly').getAllKeys())).map(String).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
   if(!names.length){render();return}
-  files=names.map(n=>({name:n}));
+  const todoNames=names.filter(n=>!marks[n]);
+  if(!todoNames.length){files=[];i=-1;au.removeAttribute('src');$('name').textContent='Todos os áudios guardados já foram triados.';render();return}
+  files=todoNames.map(n=>({name:n}));
   let n=keepName?names.indexOf(keepName):-1;
   if(n<0)n=files.findIndex(f=>!marks[f.name]);
   await load(n<0?0:n,false);
@@ -394,8 +398,15 @@ async function sync(){
     try{if(navigator.storage&&navigator.storage.persist)await navigator.storage.persist()}catch(e){}
     msg('Lendo a pasta do Drive…');
     const {folder,files:list}=await api({action:'list'});
+    const keep=new Set(list.filter(f=>!marks[f.name]).map(f=>f.name));
+    let removed=0;
+    if(list.length){
+      const tx=db.transaction('audio','readwrite'),s=tx.objectStore('audio');
+      for(const k of (await req(s.getAllKeys())).map(String))if(!keep.has(k)){s.delete(k);removed++}
+      await new Promise((res,rej)=>{tx.oncomplete=res;tx.onerror=()=>rej(tx.error)});
+    }
     const have=new Set((await req(st('readonly').getAllKeys())).map(String));
-    const todo=list.filter(f=>!have.has(f.name));
+    const todo=list.filter(f=>!have.has(f.name)&&!marks[f.name]);
     const total=todo.reduce((s,f)=>s+f.size,0);
     let done=0,bytes=0,fail=0;
     const step=()=>{bar.style.width=(total?bytes/total*100:100)+'%';msg(`${folder}: ${list.length-todo.length+done} de ${list.length} no aparelho · faltam ${mb(Math.max(0,total-bytes))}`)};
@@ -419,7 +430,8 @@ async function sync(){
       }
     }
     await Promise.all([worker(),worker()]);
-    msg(fail?`Concluído com ${fail} falhas. Toque em “Baixar” de novo para tentar os que faltaram.`:`Pronto: ${list.length} áudios de “${folder}” no aparelho. Já pode usar sem internet.`);
+    const nTri=list.filter(f=>marks[f.name]).length;
+    msg((fail?`Concluído com ${fail} falhas. Toque em “Baixar” de novo para tentar os que faltaram.`:`Pronto: ${list.length-nTri} áudios a triar no aparelho (${nTri} da lista já triados). Já pode usar sem internet.`)+(removed?` ${removed} áudios já triados ou fora da lista foram apagados do aparelho; as marcações ficam guardadas.`:''));
     const cur=files[i]&&files[i].name;
     await fromDb(cur);
   }catch(e){msg('Erro: '+e.message)}

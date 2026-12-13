@@ -1,5 +1,5 @@
 // Caches the app shell so it opens with no internet after the first visit.
-const CACHE = 'triagem-v5';
+const CACHE = 'triagem-v8';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
