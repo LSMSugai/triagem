@@ -38,7 +38,7 @@ header h1{font-size:17px;margin:0;flex:1;font-weight:600}
   </header>
   <div>
     <div class="bar"><i id="done"></i></div>
-    <div class="count" id="count">Nenhum áudio aberto</div>
+    <div class="count"><span id="count">Nenhum áudio aberto</span> <span id="cloud"></span></div>
   </div>
 
 <style>
@@ -159,7 +159,7 @@ const au=new Audio();au.preload='metadata';
 let files=[],i=-1,url=null,lock=null,dragging=false;
 let marks={};
 try{marks=JSON.parse(localStorage.getItem(KEY)||'{}')}catch(e){}
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(marks))}catch(e){}};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(marks));localStorage.setItem('triagem-dirty','1')}catch(e){};if(typeof autoSync==='function')autoSync(4000)};
 const fmt=s=>{if(!isFinite(s))s=0;s=Math.floor(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`};
 const LBL={sound:'tem som',empty:'vazio'};
 const PLAY='<path d="M7 4.5v15l13-7.5z"/>',PAUSE='<path d="M6 4.5h4.2v15H6zM13.8 4.5H18v15h-4.2z"/>';
@@ -439,17 +439,44 @@ $('bWipe').addEventListener('click',async()=>{
   $('name').textContent='Toque em “Drive” para baixar os áudios da pasta.';
   showStore();render();
 });
+/* ---------- envio dos resultados ao Drive (manual e automático) ---------- */
+const hm=()=>new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+const isDirty=()=>{try{return localStorage.getItem('triagem-dirty')!=='0'}catch(e){return true}};
+function cloud(t){$('cloud').textContent=t}
+let upBusy=false,upTimer=null;
+async function upload(){
+  if(!cfg.url)throw new Error('configure o link do Apps Script em “Drive”.');
+  if(!files.length||!Object.keys(marks).length)throw new Error('nada para enviar ainda.');
+  const r=await fetch(cfg.url,{method:'POST',body:JSON.stringify({k:cfg.key,action:'save',name:'triagem_resultados.csv',csv:csvText()})});
+  const j=await r.json();if(j.error)throw new Error(j.error);
+  try{localStorage.setItem('triagem-dirty','0');localStorage.setItem('triagem-sent',hm())}catch(e){}
+  return j;
+}
+function autoSync(delay){
+  clearTimeout(upTimer);
+  if(!cfg.url)return;
+  if(!navigator.onLine){if(isDirty())cloud('· aguardando internet para salvar no Drive');return}
+  upTimer=setTimeout(async()=>{
+    if(upBusy||!isDirty()||!files.length)return;
+    upBusy=true;cloud('· salvando no Drive…');
+    try{await upload();cloud('· salvo no Drive '+hm())}
+    catch(e){cloud('· não salvou no Drive, tento de novo depois');upTimer=setTimeout(()=>autoSync(0),60000)}
+    finally{upBusy=false}
+  },delay||0);
+}
+window.addEventListener('online',()=>autoSync(1000));
+window.addEventListener('offline',()=>{if(isDirty())cloud('· aguardando internet para salvar no Drive')});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')autoSync(1500)});
+{let t='';try{t=localStorage.getItem('triagem-sent')||''}catch(e){};if(t&&!isDirty())cloud('· salvo no Drive '+t)}
 $('bSend').addEventListener('click',async()=>{
   const m=$('sendMsg');m.textContent='Enviando…';
   try{
-    if(!cfg.url)throw new Error('configure o link do Apps Script em “Drive”.');
-    const r=await fetch(cfg.url,{method:'POST',body:JSON.stringify({k:cfg.key,action:'save',name:'triagem_resultados.csv',csv:csvText()})});
-    const j=await r.json();if(j.error)throw new Error(j.error);
-    m.textContent=`Salvo no Drive como ${j.name} (${new Date().toLocaleTimeString()}).`;
+    const j=await upload();
+    m.textContent=`Salvo no Drive como ${j.name} (${hm()}).`;cloud('· salvo no Drive '+hm());
   }catch(e){m.textContent='Não foi possível enviar ('+e.message+'). Sem internet? Use “Compartilhar” ou tente depois.'}
 });
 
-openDb().then(d=>{db=d;return fromDb()}).catch(()=>{});
+openDb().then(d=>{db=d;return fromDb()}).catch(()=>{}).then(()=>autoSync(2000));
 if('serviceWorker' in navigator&&location.protocol.startsWith('http')){
   navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
