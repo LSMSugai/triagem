@@ -51,6 +51,8 @@ input[type=range]{width:100%;height:44px;accent-color:var(--red);margin:0}
 .times{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;color:var(--mute);font-size:14px;margin-top:-6px}
 .seek{display:flex;gap:10px}
 .seek button{flex:1;background:var(--bg)}
+.seek #bGain{flex:1.3}
+.seek #bGain.hot{background:var(--red);color:#fff}
 .ctl{display:flex;align-items:center;justify-content:center;gap:clamp(12px,6vw,36px);margin-top:8px}
 .arr{width:56px;height:56px;padding:0;background:none;color:var(--ink);border-radius:50%}
 .arr svg{width:30px;height:30px}
@@ -66,6 +68,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--red);margin:0}
     </div>
     <div class="seek">
       <button id="bBack" disabled>« 5 s</button>
+      <button id="bGain" aria-label="Aumentar volume">Volume normal</button>
       <button id="bFwd" disabled>5 s »</button>
     </div>
     <div class="ctl">
@@ -200,11 +203,34 @@ async function load(n,autoplay){
   au.src=url;
   $('pos').value=0;$('cur').textContent='0:00';$('dur').textContent='0:00';
   if('mediaSession' in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:files[i].name,artist:`${i+1} / ${files.length}`})}catch(e){}}
-  if(autoplay)au.play().catch(()=>{});
+  if(autoplay){audioGraph();au.play().catch(()=>{})}
   render();
 }
 
-function toggle(){if(!files[i])return;au.paused?au.play().catch(()=>{}):au.pause()}
+/* ---------- boost de volume (Web Audio) ---------- */
+const GAINS=[1,2,4,8,16];
+let gIdx=0,actx=null,gNode=null;
+try{gIdx=Math.max(0,GAINS.indexOf(+localStorage.getItem('triagem-gain')||1))}catch(e){}
+function audioGraph(){
+  if(actx){if(actx.state==='suspended')actx.resume().catch(()=>{});return}
+  try{
+    const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
+    actx=new C();
+    const src=actx.createMediaElementSource(au);
+    gNode=actx.createGain();gNode.gain.value=GAINS[gIdx];
+    const lim=actx.createDynamicsCompressor();
+    lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=0.002;lim.release.value=0.1;
+    src.connect(gNode).connect(lim).connect(actx.destination);
+  }catch(e){actx=null}
+}
+function showGain(){$('bGain').textContent=gIdx?'Volume +'+Math.round(20*Math.log10(GAINS[gIdx]))+' dB':'Volume normal';$('bGain').classList.toggle('hot',gIdx>0)}
+$('bGain').addEventListener('click',()=>{
+  gIdx=(gIdx+1)%GAINS.length;
+  try{localStorage.setItem('triagem-gain',GAINS[gIdx])}catch(e){}
+  audioGraph();if(gNode)gNode.gain.value=GAINS[gIdx];showGain();
+});
+showGain();
+function toggle(){if(!files[i])return;audioGraph();au.paused?au.play().catch(()=>{}):au.pause()}
 
 function mark(status){
   const f=files[i];if(!f)return;
@@ -281,7 +307,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 
 if('mediaSession' in navigator){
   try{
-    navigator.mediaSession.setActionHandler('play',()=>au.play());
+    navigator.mediaSession.setActionHandler('play',()=>{audioGraph();au.play()});
     navigator.mediaSession.setActionHandler('pause',()=>au.pause());
   }catch(e){}
 }
